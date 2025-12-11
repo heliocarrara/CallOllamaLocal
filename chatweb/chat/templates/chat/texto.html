@@ -1,0 +1,215 @@
+{% extends 'base.html' %}
+{% block title %}Chat de Texto{% endblock %}
+{% block nav_text_active %}active{% endblock %}
+{% block content %}
+<div class="card" style="padding:16px;">
+  <div id="messages" style="display:flex; flex-direction:column; gap:10px; max-height:60vh; overflow:auto;">
+    {% for m in messages %}
+      <div class="msg" style="display:flex; gap:10px;">
+        <div style="min-width:60px; text-align:center; padding:6px 8px; border-radius:8px; background:#1a1b22;">{% if m.role == 'user' %}Você{% else %}Bot{% endif %}</div>
+        <div class="bubble {% if m.role == 'user' %}user{% else %}assistant{% endif %}" style="flex:1; padding:10px; border-radius:8px;">{{ m.content }}</div>
+      </div>
+    {% empty %}
+      <div style="color:#999">Sem mensagens ainda.</div>
+    {% endfor %}
+  </div>
+  <form id="chatForm" style="display:flex; gap:8px; margin-top:12px; align-items:center;" enctype="multipart/form-data">
+    {% csrf_token %}
+    <input type="text" name="message" id="message" placeholder="Digite sua mensagem" style="flex:1; padding:10px; border-radius:8px; border:1px solid #333; background:#1a1a1a; color:#eee;" />
+    <input type="file" name="image" id="image" accept="image/*" style="padding:8px; border-radius:8px; border:1px solid #333; background:#1a1a1a; color:#eee;" />
+    <span id="imgSpin" style="display:none; align-items:center; gap:6px; color:#ccc;">
+      <span style="display:inline-block; width:16px; height:16px; border:2px solid #10b981; border-top-color:transparent; border-radius:50%; animation:spin 0.8s linear infinite;"></span>
+      Arquivo
+    </span>
+    <button type="submit" id="sendBtn" style="padding:10px 14px; border:none; border-radius:8px; background:#2563eb; color:#fff;">Enviar</button>
+    <button type="button" id="clearBtn" style="padding:10px 14px; border:1px solid #333; border-radius:8px; background:#1a1a1a; color:#eee;">Limpar</button>
+  </form>
+</div>
+<style>
+@keyframes spin { from{transform:rotate(0)} to{transform:rotate(360deg)} }
+.bubble.user { background:#1e3a8a }
+.bubble.assistant { background:#064e3b }
+</style>
+<script>
+function getCookie(name){const v=document.cookie.match('(^|;)\\s*'+name+'\\s*=\\s*([^;]+)');return v?v.pop():''}
+function renderMarkdown(md){ try{ const html = (window.marked && window.marked.parse) ? window.marked.parse(md, { breaks:true }) : md; return window.DOMPurify ? window.DOMPurify.sanitize(html) : html; } catch(e){ return md } }
+const form=document.getElementById('chatForm');
+const msgList=document.getElementById('messages');
+const sendBtn=document.getElementById('sendBtn');
+const msgInput=document.getElementById('message');
+const imgInput=document.getElementById('image');
+const imgSpin=document.getElementById('imgSpin');
+const clearBtn=document.getElementById('clearBtn');
+
+function appendRow(role, content, opts){
+  const row=document.createElement('div');
+  row.className='msg';
+  row.style.display='flex';
+  row.style.gap='10px';
+  const who=document.createElement('div');
+  who.textContent=role==='user'?'Você':'Bot';
+  who.style.minWidth='60px';
+  who.style.textAlign='center';
+  who.style.padding='6px 8px';
+  who.style.borderRadius='8px';
+  who.style.background='#1a1b22';
+  const bubble=document.createElement('div');
+  if(role==='assistant'){ bubble.innerHTML = renderMarkdown(content||''); } else { bubble.textContent=content||''; }
+  bubble.style.flex='1';
+  bubble.style.padding='10px';
+  bubble.style.borderRadius='8px';
+  bubble.className='bubble ' + (role==='user'?'user':'assistant');
+  row.appendChild(who);
+  row.appendChild(bubble);
+  if(opts && opts.blobUrl){
+    const wrap=document.createElement('div');
+    wrap.style.marginTop='8px';
+    const img=document.createElement('img');
+    img.src=opts.blobUrl;
+    img.style.maxWidth='160px';
+    img.style.maxHeight='120px';
+    img.style.borderRadius='8px';
+    img.style.border='1px solid #333';
+    wrap.appendChild(img);
+    bubble.appendChild(wrap);
+  }
+  msgList.appendChild(row);
+  return row;
+}
+
+imgInput.addEventListener('change',()=>{
+  imgSpin.style.display=imgInput.files.length>0?'inline-flex':'none';
+});
+
+clearBtn.addEventListener('click', async()=>{
+  sendBtn.disabled=true;
+  try{
+    const r=await fetch("{% url 'text_clear' %}", { method:'POST', headers:{'X-CSRFToken':getCookie('csrftoken')}, credentials:'same-origin' });
+    const data=await r.json();
+    msgList.innerHTML='';
+    form.reset();
+    imgSpin.style.display='none';
+  }catch(e){
+    console.error(e);
+  }finally{
+    sendBtn.disabled=false;
+  }
+});
+
+form.addEventListener('submit',async(e)=>{
+  e.preventDefault();
+  const text=(msgInput.value||'').trim();
+  const hasImg=imgInput.files.length>0;
+  const file = hasImg ? imgInput.files[0] : null;
+  if(!text && !hasImg){return}
+  const blobUrl = file ? URL.createObjectURL(file) : null;
+  appendRow('user', text || (hasImg?'Imagem anexada':''), blobUrl ? { blobUrl } : null);
+  msgInput.value='';
+  const thinking=document.createElement('div');
+  thinking.style.display='flex';
+  thinking.style.gap='10px';
+  const who=document.createElement('div');
+  who.textContent='Bot';
+  who.style.minWidth='60px';
+  who.style.textAlign='center';
+  who.style.padding='6px 8px';
+  who.style.borderRadius='8px';
+  who.style.background='#1a1b22';
+  const bubble=document.createElement('div');
+  bubble.style.flex='1';
+  bubble.style.padding='10px';
+  bubble.style.borderRadius='8px';
+  bubble.style.background='#064e3b';
+  bubble.style.display='flex';
+  bubble.style.alignItems='center';
+  bubble.style.gap='8px';
+  const ring=document.createElement('span');
+  ring.style.display='inline-block';
+  ring.style.width='20px';
+  ring.style.height='20px';
+  ring.style.border='3px solid #2563eb';
+  ring.style.borderTopColor='transparent';
+  ring.style.borderRadius='50%';
+  ring.style.animation='spin 0.8s linear infinite';
+  const txt=document.createElement('span');
+  txt.textContent='Pensando...';
+  bubble.appendChild(ring);
+  bubble.appendChild(txt);
+  thinking.appendChild(who);
+  thinking.appendChild(bubble);
+  msgList.appendChild(thinking);
+  msgList.scrollTop=msgList.scrollHeight;
+
+  const fd=new FormData();
+  fd.append('message', text);
+  if(file){ fd.append('image', file); }
+  sendBtn.disabled=true;
+  try{
+    const r=await fetch("{% url 'text_send' %}",{
+      method:'POST',
+      headers:{'X-CSRFToken':getCookie('csrftoken')},
+      credentials:'same-origin',
+      body:fd
+    });
+    const data=await r.json();
+    if(!r.ok || data.error){
+      if(thinking&&thinking.parentNode){thinking.parentNode.removeChild(thinking)}
+      appendRow('assistant', data.error || 'Erro ao enviar mensagem');
+    } else if(data.messages){
+      msgList.innerHTML='';
+      for(const m of data.messages){
+        const row = appendRow(m.role, m.content||'');
+        if(m.open_url){ try{ window.open(m.open_url, '_blank') }catch(_){} }
+        if(m.notes && m.notes.length){
+          const bubble = row.children[1];
+          const wrap=document.createElement('div');
+          wrap.style.marginTop='8px';
+          wrap.style.display='flex';
+          wrap.style.flexDirection='column';
+          wrap.style.gap='8px';
+          for(const it of m.notes){
+            const item=document.createElement('div');
+            item.style.border='1px solid #333';
+            item.style.borderRadius='8px';
+            item.style.padding='8px';
+            const t=document.createElement('div'); t.textContent=it.titulo||'(sem título)';
+            const d=document.createElement('div'); d.style.color='#999'; d.textContent=(it.created_at||'').replace('T',' ').substring(0,19);
+            const c=document.createElement('div'); c.textContent=it.conteudo||'';
+            item.appendChild(t); item.appendChild(d); item.appendChild(c);
+            wrap.appendChild(item);
+          }
+          bubble.appendChild(wrap);
+        }
+        if(m.images && m.images.length){
+          const bubble = row.children[1];
+          const wrap=document.createElement('div');
+          wrap.style.marginTop='8px';
+          wrap.style.display='flex';
+          wrap.style.gap='8px';
+          for(let i=0;i<m.images.length;i++){
+            const img=document.createElement('img');
+            const t = (m.image_types && m.image_types[i]) ? m.image_types[i] : 'image/jpeg';
+            img.src = 'data:'+t+';base64,'+m.images[i];
+            img.style.maxWidth='160px';
+            img.style.maxHeight='120px';
+            img.style.borderRadius='8px';
+            img.style.border='1px solid #333';
+            wrap.appendChild(img);
+          }
+          bubble.appendChild(wrap);
+        }
+      }
+      msgList.scrollTop=msgList.scrollHeight;
+      form.reset();
+      imgSpin.style.display='none';
+    }
+  }catch(err){
+    console.error(err);
+  }finally{
+    if(thinking&&thinking.parentNode){thinking.parentNode.removeChild(thinking)}
+    sendBtn.disabled=false;
+  }
+});
+document.querySelectorAll('.bubble.assistant').forEach(el=>{ el.innerHTML = renderMarkdown(el.textContent||'') });
+</script>
+{% endblock %}

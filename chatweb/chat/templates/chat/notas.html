@@ -1,0 +1,43 @@
+{% extends 'base.html' %}
+{% block title %}Notas{% endblock %}
+{% block nav_notes_active %}active{% endblock %}
+{% block content %}
+<div class="card" style="padding:16px;">
+  <h2 style="margin:0 0 12px 0;">Notas</h2>
+  {% if notes and notes|length %}
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      {% for n in notes %}
+        <div class="note-item" data-id="{{ n.id }}" style="border:1px solid #222433; border-radius:8px; padding:10px;">
+          <div style="display:flex; align-items:center; gap:8px;">
+            <div style="font-weight:600; flex:1;">{{ n.titulo|default:'(sem título)' }}</div>
+            <button class="delBtn" style="padding:6px 10px; border:none; border-radius:6px; background:#ef4444; color:#fff;">Excluir</button>
+          </div>
+          <div style="color:#999; font-size:12px;">{{ n.created_at|date:'Y-m-d H:i:s' }}</div>
+          <div style="margin-top:6px; white-space:pre-wrap;">{{ n.conteudo }}</div>
+        </div>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div style="color:#999">Não há notas disponíveis.</div>
+  {% endif %}
+</div>
+<script>
+function getCookie(name){const v=document.cookie.match('(^|;)\\s*'+name+'\\s*=\\s*([^;]+)');return v?v.pop():''}
+document.querySelectorAll('.note-item .delBtn').forEach(btn=>{
+  btn.addEventListener('click', async()=>{
+    try{
+      const wrap = btn.closest('.note-item');
+      const id = wrap ? wrap.getAttribute('data-id') : null;
+      if(!id) return;
+      const ok = window.confirm('Excluir esta nota?');
+      if(!ok) return;
+      const fd = new FormData(); fd.append('id', id);
+      const r = await fetch("{% url 'nota_delete' %}", { method:'POST', headers:{'X-CSRFToken':getCookie('csrftoken')}, credentials:'same-origin', body:fd });
+      const data = await r.json();
+      if(!r.ok || data.error){ alert(data.error || 'Falha ao excluir'); return }
+      if(wrap && wrap.parentNode){ wrap.parentNode.removeChild(wrap) }
+    }catch(e){ alert('Erro: '+e) }
+  })
+})
+</script>
+{% endblock %}

@@ -1,0 +1,207 @@
+{% extends 'base.html' %}
+{% block title %}Ligação{% endblock %}
+{% block nav_call_active %}active{% endblock %}
+{% block content %}
+<div class="card" style="padding:16px;">
+  <div style="display:flex; gap:10px; align-items:center; margin-bottom:12px;">
+    <button id="startBtn" style="padding:8px 12px; border:none; border-radius:8px; background:#2563eb; color:#fff;">Iniciar ligação</button>
+    <button id="micBtn" style="padding:8px 12px; border:none; border-radius:8px; background:#10b981; color:#fff;">Microfone: desligado</button>
+    <button id="endBtn" style="padding:8px 12px; border:none; border-radius:8px; background:#ef4444; color:#fff;">Desligar</button>
+    <button id="clearBtn" style="padding:8px 12px; border:1px solid #333; border-radius:8px; background:#1a1a1a; color:#eee;">Limpar</button>
+    <span id="recHint" style="display:none; color:#aaa">Gravando...</span>
+    <span id="transHint" style="display:none; color:#aaa">Transcrevendo...</span>
+  </div>
+
+  <div id="voiceMessages" style="display:flex; flex-direction:column; gap:10px; max-height:60vh; overflow:auto;"></div>
+</div>
+<script>
+function getCookie(name){const v=document.cookie.match('(^|;)\\s*'+name+'\\s*=\\s*([^;]+)');return v?v.pop():''}
+function renderMarkdown(md){ try{ const html = (window.marked && window.marked.parse) ? window.marked.parse(md, { breaks:true }) : md; return window.DOMPurify ? window.DOMPurify.sanitize(html) : html; } catch(e){ return md } }
+
+const startBtn=document.getElementById('startBtn');
+const micBtn=document.getElementById('micBtn');
+const endBtn=document.getElementById('endBtn');
+const clearBtn=document.getElementById('clearBtn');
+const recHint=document.getElementById('recHint');
+const transHint=document.getElementById('transHint');
+const list=document.getElementById('voiceMessages');
+
+let mediaStream=null, mediaRecorder=null, chunks=[]; let callActive=false; let recording=false; let listening=false;
+let audioCtx=null, analyser=null, dataArray=null, rafId=null;
+let vadThreshold=0.05, silenceMs=5000, minSpeechMs=800, lastVoiceTs=0, segmentStartTs=0;
+let currentUtterance=null; let voicesCache=[];
+
+function hasMicSupport(){
+  return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && typeof MediaRecorder !== 'undefined';
+}
+
+function addMsg(role, content){
+  const row=document.createElement('div');
+  row.style.display='flex'; row.style.gap='10px';
+  const who=document.createElement('div');
+  who.textContent=role==='user'?'Você':'Bot';
+  who.style.minWidth='60px'; who.style.textAlign='center'; who.style.padding='6px 8px'; who.style.borderRadius='8px'; who.style.background='#1a1b22';
+  const bubble=document.createElement('div');
+  bubble.className='bubble '+(role==='user'?'user':'assistant');
+  bubble.style.flex='1'; bubble.style.padding='10px'; bubble.style.borderRadius='8px';
+  if(role==='assistant'){ bubble.innerHTML = renderMarkdown(content||''); } else { bubble.textContent=content||''; }
+  row.appendChild(who); row.appendChild(bubble); list.appendChild(row); list.scrollTop=list.scrollHeight; return row;
+}
+
+function initVoices(){
+  try{ voicesCache = window.speechSynthesis.getVoices() || [] }catch(_){ voicesCache=[] }
+}
+window.speechSynthesis.onvoiceschanged = initVoices;
+initVoices();
+function speak(text){
+  try{
+    if(!text) return;
+    const u=new SpeechSynthesisUtterance(text);
+    u.lang='pt-BR';
+    const br=voicesCache.find(v=>/pt-?BR/i.test(v.lang))||voicesCache.find(v=>/pt/i.test(v.lang));
+    if(br) u.voice=br;
+    u.rate=1.0; u.pitch=1.0;
+    if(window.speechSynthesis.speaking){ window.speechSynthesis.cancel() }
+    currentUtterance=u; window.speechSynthesis.speak(u);
+  }catch(e){ console.warn('TTS erro',e) }
+}
+
+startBtn.addEventListener('click', async()=>{
+  try{
+    const r=await fetch("{% url 'text_clear' %}",{ method:'POST', headers:{'X-CSRFToken':getCookie('csrftoken')}, credentials:'same-origin' });
+    await r.json();
+  }catch(_){ }
+  if(!callActive){ callActive=true; addMsg('assistant','Ligação iniciada. Use o microfone para falar e, ao desligar, eu respondo.'); }
+  if(!listening){ micBtn.click(); }
+});
+
+micBtn.addEventListener('click', async()=>{
+  if(!callActive){ addMsg('assistant','Inicie a ligação primeiro.'); return }
+  if(!hasMicSupport()){ addMsg('assistant','Navegador sem suporte ao microfone/MediaRecorder. Tente Chrome ou Edge.'); return }
+  if(!listening){
+    try{
+      micBtn.disabled=true; micBtn.textContent='Solicitando microfone...';
+      mediaStream = await navigator.mediaDevices.getUserMedia({ audio:{ autoGainControl:true, noiseSuppression:true, channelCount:1, sampleRate:16000, echoCancellation:false } });
+      const mime = (typeof MediaRecorder!=='undefined' && MediaRecorder.isTypeSupported) ? (MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : (MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '')) : '';
+      if(!mime){ addMsg('assistant','Formato de áudio não suportado.'); micBtn.disabled=false; micBtn.textContent='Microfone: desligado'; return }
+      mediaRecorder = new MediaRecorder(mediaStream, { mimeType:mime });
+      chunks=[]; mediaRecorder.ondataavailable=e=>{ if(e.data.size>0) chunks.push(e.data) };
+      mediaRecorder.onstop=async()=>{
+        recHint.style.display='none'; transHint.style.display='none';
+        let userRow = addMsg('user', 'Transcrevendo 📝');
+        let userBubble = userRow && userRow.children ? userRow.children[1] : null;
+        const blob=new Blob(chunks,{ type:mime });
+        const fd=new FormData(); fd.append('audio', blob, 'audio.webm');
+        try{
+          const tr=await fetch("{% url 'voice_transcribe' %}",{ method:'POST', headers:{'X-CSRFToken':getCookie('csrftoken')}, credentials:'same-origin', body:fd });
+          const trData=await tr.json();
+          const text=(trData.text||'').trim();
+          if(!text){
+            if(userRow && userRow.parentNode){ userRow.parentNode.removeChild(userRow) }
+            chunks=[]; return
+          }
+          if(userBubble){ userBubble.textContent = text }
+          const thinkingRow=document.createElement('div');
+          thinkingRow.style.display='flex'; thinkingRow.style.gap='10px';
+          const who=document.createElement('div'); who.textContent='Bot'; who.style.minWidth='60px'; who.style.textAlign='center'; who.style.padding='6px 8px'; who.style.borderRadius='8px'; who.style.background='#1a1b22';
+          const bubble=document.createElement('div'); bubble.className='bubble assistant'; bubble.style.flex='1'; bubble.style.padding='10px'; bubble.style.borderRadius='8px'; bubble.style.display='flex'; bubble.style.alignItems='center'; bubble.style.gap='8px';
+          const ring=document.createElement('span'); ring.style.display='inline-block'; ring.style.width='20px'; ring.style.height='20px'; ring.style.border='3px solid #2563eb'; ring.style.borderTopColor='transparent'; ring.style.borderRadius='50%'; ring.style.animation='spin 0.8s linear infinite';
+          const txt=document.createElement('span'); txt.textContent='Pensando...';
+          bubble.appendChild(ring); bubble.appendChild(txt);
+          thinkingRow.appendChild(who); thinkingRow.appendChild(bubble); list.appendChild(thinkingRow); list.scrollTop=list.scrollHeight;
+
+          const fd2=new FormData(); fd2.append('text', text);
+          const rr=await fetch("{% url 'voice_respond' %}",{ method:'POST', headers:{'X-CSRFToken':getCookie('csrftoken')}, credentials:'same-origin', body:fd2 });
+          const rrData=await rr.json();
+          if(thinkingRow && thinkingRow.parentNode){ thinkingRow.parentNode.removeChild(thinkingRow) }
+          if(!rr.ok || rrData.error || !Array.isArray(rrData.messages)){
+            addMsg('assistant', rrData.error || 'Erro na resposta');
+          } else {
+            for(const m of rrData.messages){
+              const row = addMsg(m.role, m.content||'');
+              if(m.open_url){ try{ window.open(m.open_url, '_blank') }catch(_){} }
+              if(m.notes && m.notes.length){
+                const bubble = row.children[1];
+                const wrap=document.createElement('div');
+                wrap.style.marginTop='8px';
+                wrap.style.display='flex';
+                wrap.style.flexDirection='column';
+                wrap.style.gap='8px';
+                for(const it of m.notes){
+                  const item=document.createElement('div');
+                  item.style.border='1px solid #333';
+                  item.style.borderRadius='8px';
+                  item.style.padding='8px';
+                  const t=document.createElement('div'); t.textContent=it.titulo||'(sem título)';
+                  const d=document.createElement('div'); d.style.color='#999'; d.textContent=(it.created_at||'').replace('T',' ').substring(0,19);
+                  const c=document.createElement('div'); c.textContent=it.conteudo||'';
+                  item.appendChild(t); item.appendChild(d); item.appendChild(c);
+                  wrap.appendChild(item);
+                }
+                bubble.appendChild(wrap);
+              }
+            }
+            const last = rrData.messages[rrData.messages.length-1];
+            if(last && last.role==='assistant'){ speak(last.content||'') }
+          }
+        }catch(e){
+          if(userRow && userRow.parentNode){ userRow.parentNode.removeChild(userRow) }
+          addMsg('assistant','Erro no fluxo de voz: '+e)
+        }
+        chunks=[];
+      };
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = audioCtx.createMediaStreamSource(mediaStream);
+      analyser = audioCtx.createAnalyser(); analyser.fftSize = 1024;
+      const bufLen = analyser.fftSize; dataArray = new Uint8Array(bufLen);
+      src.connect(analyser);
+      listening=true; micBtn.textContent='Microfone: ligado'; micBtn.disabled=false;
+      if(window.speechSynthesis && window.speechSynthesis.speaking){ window.speechSynthesis.cancel() }
+      const loop = ()=>{
+        analyser.getByteTimeDomainData(dataArray);
+        let sum=0; for(let i=0;i<dataArray.length;i++){ const v=dataArray[i]-128; sum += v*v }
+        const rms = Math.sqrt(sum/dataArray.length)/128;
+        const now = performance.now();
+        if(rms > vadThreshold && window.speechSynthesis && window.speechSynthesis.speaking){ window.speechSynthesis.cancel() }
+        if(rms > vadThreshold){ lastVoiceTs = now; if(!recording){ chunks=[]; mediaRecorder.start(); recording=true; segmentStartTs=now; recHint.style.display='inline' } }
+        const silentFor = now - lastVoiceTs;
+        const segmentDur = now - segmentStartTs;
+        if(recording && silentFor > silenceMs && segmentDur > minSpeechMs){ mediaRecorder.stop(); recording=false }
+        rafId = requestAnimationFrame(loop);
+      };
+      rafId = requestAnimationFrame(loop);
+    }catch(e){ addMsg('assistant','Erro ao acessar microfone: '+(e && e.name ? e.name+': ' : '')+(e && e.message ? e.message : e)); micBtn.disabled=false; micBtn.textContent='Microfone: desligado' }
+  } else {
+    try{
+      if(recording){ mediaRecorder.stop(); recording=false }
+      if(rafId){ cancelAnimationFrame(rafId); rafId=null }
+      recHint.style.display='none';
+      listening=false; micBtn.textContent='Microfone: desligado';
+      if(mediaStream){ mediaStream.getTracks().forEach(t=>t.stop()); mediaStream=null }
+      if(audioCtx){ audioCtx.close(); audioCtx=null }
+    }catch(e){ addMsg('assistant','Erro ao desligar microfone: '+e) }
+  }
+});
+
+clearBtn.addEventListener('click', async()=>{
+  try{
+    const r=await fetch("{% url 'text_clear' %}",{ method:'POST', headers:{'X-CSRFToken':getCookie('csrftoken')}, credentials:'same-origin' });
+    await r.json();
+    list.innerHTML='';
+  }catch(e){ addMsg('assistant','Erro ao limpar: '+e) }
+});
+
+endBtn.addEventListener('click', ()=>{
+  try{
+    if(recording){ mediaRecorder.stop(); recording=false }
+    if(rafId){ cancelAnimationFrame(rafId); rafId=null }
+    recHint.style.display='none'; transHint.style.display='none';
+    listening=false; callActive=false; micBtn.textContent='Microfone: desligado';
+    if(mediaStream){ mediaStream.getTracks().forEach(t=>t.stop()); mediaStream=null }
+    if(audioCtx){ audioCtx.close(); audioCtx=null }
+    if(window.speechSynthesis && window.speechSynthesis.speaking){ window.speechSynthesis.cancel() }
+    addMsg('assistant','Ligação encerrada.');
+  }catch(e){ addMsg('assistant','Erro ao desligar: '+e) }
+});
+</script>
+{% endblock %}
