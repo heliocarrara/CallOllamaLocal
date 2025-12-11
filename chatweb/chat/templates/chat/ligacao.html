@@ -28,7 +28,7 @@ const list=document.getElementById('voiceMessages');
 
 let mediaStream=null, mediaRecorder=null, chunks=[]; let callActive=false; let recording=false; let listening=false;
 let audioCtx=null, analyser=null, dataArray=null, rafId=null;
-let vadThreshold=0.05, silenceMs=5000, minSpeechMs=800, lastVoiceTs=0, segmentStartTs=0;
+let vadThreshold=0.05, silenceMs=2000, minSpeechMs=800, lastVoiceTs=0, segmentStartTs=0;
 let currentUtterance=null; let voicesCache=[];
 
 function hasMicSupport(){
