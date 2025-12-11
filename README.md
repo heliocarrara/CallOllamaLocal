@@ -76,8 +76,16 @@ Acesse em `http://127.0.0.1:8000/`.
 
 ## Páginas principais
 - Chat de texto: `http://127.0.0.1:8000/chat/texto/`
+  <img width="1276" height="842" alt="image" src="https://github.com/user-attachments/assets/58577c22-ca55-4571-b6dd-265327516703" />
+
 - Ligação (voz): `http://127.0.0.1:8000/chat/ligacao/`
+ ![Gravando-2025-12-11-185551](https://github.com/user-attachments/assets/e999bcfd-c605-479e-b87f-62fc44b043f5)
+
+
+
 - Notas: `http://127.0.0.1:8000/chat/notas/`
+  <img width="1274" height="610" alt="image" src="https://github.com/user-attachments/assets/9905bb1f-44f1-48a5-b699-785132abba26" />
+
 
 ## Voz e transcrição
 - Use Chrome ou Edge (suporte a `MediaRecorder` e `getUserMedia`).
